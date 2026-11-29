@@ -1172,10 +1172,10 @@ function renderSummary(v){
    ${!S.expenses.length?`<div class="card empty">${I.pie}<strong>ยังไม่มีอะไรให้สรุป</strong><span>เมื่อเพิ่มค่าใช้จ่ายแล้ว หน้านี้จะแสดงยอดตามหมวด ยอดของแต่ละคน และใครต้องโอนให้ใครเท่าไร</span></div>`:`
    <div class="section-h"><h2>ตามหมวดหมู่</h2><span class="small muted">ล่วงหน้า ${fmt(c.pre)} · ระหว่างทริป ${fmt(c.trip)}</span></div>
    <div class="card pad stack" style="gap:10px">${catRows.map(([id,a])=>{const k=catOf(cats,id);return `<div class="bar"><span class="lab"><span class="dot" style="background:${esc(k.color)}"></span>${esc(k.name)}</span><span class="track"><span class="fill" style="display:block;width:${(a/maxC*100).toFixed(1)}%;background:${esc(k.color)}"></span></span><span class="num">${fmt(a)}</span></div>`}).join('')}</div>
-   <div class="section-h"><h2>ตามรายคน</h2><span class="small muted">ส่วนที่แต่ละคนใช้</span></div>
-   <div class="card pad stack" style="gap:10px">${c.rows.map((r,i)=>`<div class="bar"><span class="lab">${avatar(r.p,i)}${esc(r.p.name)}</span><span class="track"><span class="fill" style="display:block;width:${(r.share/maxS*100).toFixed(1)}%;background:${pcolor(i)}"></span></span><span class="num">${fmt(r.share)}</span></div>`).join('')}</div>
+   <div class="section-h"><h2>ตามรายคน</h2><span class="small muted">กดชื่อเพื่อดูรายการ</span></div>
+   <div class="card pad stack" style="gap:10px">${c.rows.map((r,i)=>`<div class="bar" data-pp="${esc(r.p.id)}" role="button" tabindex="0" style="cursor:pointer"><span class="lab">${avatar(r.p,i)}${esc(r.p.name)}</span><span class="track"><span class="fill" style="display:block;width:${(r.share/maxS*100).toFixed(1)}%;background:${pcolor(i)}"></span></span><span class="num">${fmt(r.share)}</span></div>`).join('')}</div>
    <div class="card tbl-wrap"><table><thead><tr><th>คน</th><th class="num">ส่วนที่ใช้</th><th class="num">เงินล่วงหน้า</th><th class="num">สำรองจ่าย</th><th class="num">คงเหลือ</th></tr></thead><tbody>
-    ${c.rows.map(r=>`<tr><td>${esc(r.p.name)}</td><td class="num">${fmt(r.share)}</td><td class="num">${fmt(r.dep)}</td><td class="num">${fmt(r.paid)}</td><td class="num ${r.owe>.5?'pay':r.owe<-.5?'get':''}">${r.owe>.5?'จ่าย '+fmt(r.owe):r.owe<-.5?'รับ '+fmt(-r.owe):'0'}</td></tr>`).join('')}
+    ${c.rows.map(r=>`<tr data-pp="${esc(r.p.id)}" style="cursor:pointer"><td><u style="text-decoration-color:var(--line,#ccc)">${esc(r.p.name)}</u></td><td class="num">${fmt(r.share)}</td><td class="num">${fmt(r.dep)}</td><td class="num">${fmt(r.paid)}</td><td class="num ${r.owe>.5?'pay':r.owe<-.5?'get':''}">${r.owe>.5?'จ่าย '+fmt(r.owe):r.owe<-.5?'รับ '+fmt(-r.owe):'0'}</td></tr>`).join('')}
     <tr><td class="muted">กองกลาง</td><td class="num">—</td><td class="num">${fmt(c.depTotal)}</td><td class="num">${fmt(c.fundSpent)}</td><td class="num">เหลือ ${fmt(c.fundBal)}</td></tr></tbody></table></div>
    <div class="section-h"><h2>สรุปจบทริป</h2><button class="btn sm" id="cpS">${I.copy}คัดลอกส่งในแชท</button></div>
    <div class="card">${c.rows.map(r=>`<div class="settle"><span class="who">${esc(r.p.name)}</span><span class="res ${r.owe>.5?'pay':r.owe<-.5?'get':''}">${r.owe>.5?'เหลือจ่าย '+baht(r.owe):r.owe<-.5?'ได้คืน '+baht(-r.owe):'ครบแล้ว'}</span>
@@ -1185,7 +1185,25 @@ function renderSummary(v){
      :'<div class="empty small">ทุกคนจ่ายครบแล้ว ไม่ต้องโอนเพิ่ม</div>'}</div>
    ${!c.holder&&Math.abs(c.fundBal)>.5?`<p class="hint" style="margin:0">ตั้งค่า "คนถือเงินกองกลาง" ในแท็บทริป เพื่อให้รายการโอนระบุชื่อคนแทนคำว่ากองกลาง</p>`:''}`}`;
   const b=v.querySelector('#cpS');if(b)b.onclick=()=>copyText(summaryText(c));
+  v.querySelectorAll('[data-pp]').forEach(el=>{el.onclick=()=>personSheet(el.dataset.pp);el.onkeydown=ev=>{if(ev.key==='Enter')personSheet(el.dataset.pp)}});
   if(missingRates().length)v.insertAdjacentHTML('afterbegin',missBanner());
+}
+function personSheet(pid){
+  const p=person(pid);if(!p)return;const r=calc().rows.find(x=>x.p.id===pid)||{share:0,dep:0,paid:0,owe:0};
+  const items=S.expenses.map(e=>({e,sh:portions(e)[pid]||0})).filter(x=>x.sh>0.004).sort((a,b)=>(a.e.date||'').localeCompare(b.e.date||'')||(a.e.createdAt||0)-(b.e.createdAt||0));
+  const paidList=S.expenses.filter(e=>e.paidBy===pid),deps=S.deposits.filter(d=>d.personId===pid);
+  const line=(t,sub,amt,attr)=>`<div class="spread" ${attr||''} style="padding:9px 0;border-bottom:1px solid var(--line,#e3e8e6);gap:10px;${attr?'cursor:pointer':''}"><div style="min-width:0"><div style="font-weight:600;word-break:break-word">${t}</div><div class="small muted">${sub}</div></div><div class="num" style="font-weight:600;white-space:nowrap">${amt}</div></div>`;
+  openSheet(p.name,`
+   <div class="field"><span class="lbl">ส่วนที่ใช้ (${items.length} รายการ)</span>
+    ${items.length?items.map(({e,sh})=>{const n=Object.keys(portions(e)).length;return line(esc(e.title),`${e.split==='custom'?'กำหนดเอง':'หาร '+n+' คน'} จาก ${esc(money(e.amount,e.cur||'THB'))} · ${esc(pname(e.paidBy))} จ่าย`,fmt(sh),`data-ee="${esc(e.id)}"`)}).join(''):'<div class="small muted">ไม่มีรายการ</div>'}
+    <div class="spread" style="padding-top:8px"><strong>รวมส่วนที่ใช้</strong><strong class="num">${fmt(r.share)}</strong></div></div>
+   ${paidList.length?`<div class="field"><span class="lbl">สำรองจ่ายให้ทริป</span>${paidList.map(e=>line(esc(e.title),esc(dlabel(e.date)||''),fmt(toBase(e.amount,e.cur)),`data-ee="${esc(e.id)}"`)).join('')}</div>`:''}
+   ${deps.length?`<div class="field"><span class="lbl">เงินกองกลาง</span>${deps.map(d=>line(esc(d.note||'เงินกองกลาง'),esc(dlabel(d.date)||''),fmt(toBase(d.amount,d.cur)))).join('')}</div>`:''}
+   <div class="card pad small">ใช้ ${fmt(r.share)} − ล่วงหน้า ${fmt(r.dep)} − สำรองจ่าย ${fmt(r.paid)} = <strong class="${r.owe>.5?'pay':r.owe<-.5?'get':''}">${r.owe>.5?'เหลือจ่าย '+baht(r.owe):r.owe<-.5?'ได้คืน '+baht(-r.owe):'ครบแล้ว'}</strong></div>
+   <p class="hint" style="margin:0">กดรายการเพื่อแก้ไข เช่น เปลี่ยนคนที่หาร</p>
+   <div class="actions"><button type="button" class="btn pri" id="cx">ปิด</button></div>`,f=>{
+    f.querySelector('#cx').onclick=closeSheet;
+    f.querySelectorAll('[data-ee]').forEach(el=>el.onclick=()=>{const e=S.expenses.find(x=>x.id===el.dataset.ee);if(e)expenseSheet(e)});});
 }
 function summaryText(c){const t=S.trip;const L=[`สรุปค่าใช้จ่าย ${t.name} (${dlabel(t.start,{day:'numeric',month:'short'})} – ${dlabel(t.end,{day:'numeric',month:'short'})})`,`รวม ${baht(c.total)} · ${people().length} คน`,...((S.trip.currencies||[]).filter(x=>x.rate&&x.code!==baseCur()).map(x=>`อัตราที่ใช้: 1 ${x.code} = ${x.rate} ${baseCur()}`)),''];
   Object.entries(c.byCat).sort((a,b)=>b[1]-a[1]).forEach(([id,a])=>L.push(`- ${catOf(expCats(),id).name}: ${baht(a)}`));L.push('');
