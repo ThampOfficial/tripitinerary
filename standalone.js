@@ -32,7 +32,7 @@
     } catch (e) { throw { code: 'unavailable', message: 'เชื่อมต่อ Google Sheet ไม่ได้' }; }
     let j;
     try { j = await res.json(); } catch (e) { throw { code: 'unavailable', message: 'Apps Script ตอบกลับไม่ถูกต้อง ตรวจว่า deploy เป็น Web app ให้ Anyone ใช้ได้' }; }
-    if (j.error) throw { code: j.error === 'not found' ? 'invalid_argument' : 'unavailable', message: j.error };
+    if (j.error) throw { code: j.error === 'not found' ? 'invalid_argument' : 'internal', message: j.error };
     return j.result;
   }
 
