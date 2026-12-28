@@ -17,7 +17,7 @@
  * ถ้าแก้โค้ดนี้ภายหลัง: Deploy > Manage deployments > Edit > Version: New version > Deploy
  *
  * บัญชีผู้ใช้ (ชื่อผู้ใช้ + รหัสผ่าน)
- * - คนแรกที่สมัครคือเจ้าของ ไม่ต้องใช้รหัสเชิญ คนต่อไปต้องมีรหัสเชิญของทริปใดทริปหนึ่ง
+ * - ใครก็สมัครบัญชีได้ แต่จะเห็นเฉพาะทริปที่ตัวเองสร้าง หรือเข้าร่วมด้วยรหัสเชิญหลังล็อกอิน
  * - ทริปเก่าที่สร้างก่อนมีบัญชี จะย้ายเข้าบัญชีแรกที่ล็อกอินบนเครื่องนั้น
  * - เพื่อนลืมรหัสผ่าน: แก้ชื่อในฟังก์ชัน makeResetCode > Run > ส่งรหัสใน Execution log ให้เพื่อน (ใช้ได้ 24 ชม.)
  */
@@ -245,11 +245,9 @@ function cleanName_(n) { return String(n || '').trim().slice(0, 40); }
 function result_(u) { return { token: token_(u), uid: u.uid, username: u.username, name: u.name }; }
 
 function signup_(req) {
-  const username = String(req.username || '').trim().toLowerCase(), name = cleanName_(req.name), code = String(req.code || '').trim().toUpperCase();
+  const username = String(req.username || '').trim().toLowerCase(), name = cleanName_(req.name);
   if (!/^[a-z0-9_.]{3,24}$/.test(username)) throw new Error('ชื่อผู้ใช้ต้องเป็นตัวอังกฤษ ตัวเลข จุด หรือขีดล่าง 3–24 ตัว');
   if (!goodKey_(req.key) || !name) throw new Error('bad request');
-  // the first account (the owner) needs no code; everyone after that needs a trip's invite code
-  if (userCount_() > 0 && !tripByCode_(load_(), code)) throw new Error('ไม่พบรหัสเชิญนี้ ตรวจกับเพื่อนที่ชวนอีกครั้ง');
   if (findUser_('username', username)) throw new Error('มีคนใช้ชื่อผู้ใช้นี้แล้ว ลองชื่ออื่น');
   const salt = Utilities.getUuid();
   const u = { username: username, uid: 'a_' + Utilities.getUuid().replace(/-/g, '').slice(0, 20), name: name, salt: salt, hash: sha_(salt + req.key) };

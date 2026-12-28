@@ -220,7 +220,8 @@
     const top = document.getElementById('topInner');
     if (top) top.innerHTML = '<h1>ทริปด้วยกัน</h1>';
     const inviteCode = ((location.hash || '').match(/^#join-([A-Za-z0-9]{6})$/) || [])[1] || '';
-    let mode = inviteCode ? 'signup' : 'login', keepName = '';
+    // an invite link stays in the address; once signed in, the app opens the join step for it
+    let mode = 'login', keepName = '';
     const T = {
       login: ['เข้าสู่ระบบ', 'เข้าสู่ระบบ'],
       signup: ['สมัครบัญชี', 'สมัครและเข้าใช้งาน'],
@@ -230,32 +231,29 @@
     function draw() {
       v.innerHTML = `<div class="gate"><div class="gate-pic">${GATE_PIC}</div><form class="gate-form" novalidate>
         <h2>${T[mode][0]}</h2>
-        ${mode === 'reset' ? '<p class="hint">ขอรหัสรีเซ็ตจากเจ้าของแอพ แล้วใส่พร้อมรหัสผ่านใหม่</p>' : ''}
-        ${mode === 'signup' ? `<div class="field"><label for="auCode">รหัสเชิญจากเพื่อน 6 ตัว</label><input class="inp num" id="auCode" maxlength="6" autocapitalize="characters" style="text-transform:uppercase;letter-spacing:.15em" value="${esc(inviteCode)}"></div>
-          <div class="field"><label for="auName">ชื่อเล่น</label><input class="inp" id="auName" maxlength="40" autocomplete="nickname"></div>` : ''}
+        ${mode === 'reset' ? '<p class="hint">ขอรหัสรีเซ็ตจากเจ้าของแอพ แล้วใส่พร้อมรหัสผ่านใหม่</p>' : inviteCode ? '<p class="hint">เข้าสู่ระบบหรือสมัครบัญชีก่อน แล้วจะพาไปเข้าร่วมทริปต่อ</p>' : ''}
+        ${mode === 'signup' ? `<div class="field"><label for="auName">ชื่อเล่น</label><input class="inp" id="auName" maxlength="40" autocomplete="nickname"></div>` : ''}
         <div class="field"><label for="auUser">ชื่อผู้ใช้</label><input class="inp" id="auUser" autocomplete="username" autocapitalize="none" spellcheck="false" value="${esc(keepName)}">${mode === 'signup' ? '<span class="hint">ตัวอังกฤษหรือตัวเลข 3 ตัวขึ้นไป</span>' : ''}</div>
         ${mode === 'reset' ? '<div class="field"><label for="auReset">รหัสรีเซ็ต</label><input class="inp num" id="auReset" autocomplete="one-time-code" autocapitalize="characters"></div>' : ''}
         <div class="field"><label for="auPw">${mode === 'reset' ? 'รหัสผ่านใหม่' : 'รหัสผ่าน'}</label><div class="pw"><input class="inp" id="auPw" type="password" autocomplete="${mode === 'login' ? 'current' : 'new'}-password"><button type="button" class="btn" id="auEye" aria-pressed="false">ดู</button></div>${mode === 'login' ? '' : '<span class="hint">อย่างน้อย 8 ตัว</span>'}</div>
         <div class="err" id="auMsg" role="alert"></div>
         <button class="btn pri" id="auGo">${T[mode][1]}</button>
-        <div class="gate-alt">${mode === 'login' ? '<button type="button" data-m="signup">มีรหัสเชิญ สมัครบัญชีใหม่</button><button type="button" data-m="reset">ลืมรหัสผ่าน</button>' : '<button type="button" data-m="login">มีบัญชีแล้ว เข้าสู่ระบบ</button>'}</div>
+        <div class="gate-alt">${mode === 'login' ? '<button type="button" data-m="signup">ยังไม่มีบัญชี สมัครใหม่</button><button type="button" data-m="reset">ลืมรหัสผ่าน</button>' : '<button type="button" data-m="login">มีบัญชีแล้ว เข้าสู่ระบบ</button>'}</div>
        </form></div>`;
       const q = s => v.querySelector(s), msg = q('#auMsg');
       v.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { keepName = q('#auUser').value; mode = b.dataset.m; draw(); v.querySelector('input').focus(); });
       q('#auEye').onclick = () => { const p = q('#auPw'), on = p.type === 'password'; p.type = on ? 'text' : 'password'; q('#auEye').textContent = on ? 'ซ่อน' : 'ดู'; q('#auEye').setAttribute('aria-pressed', on); };
       q('form').onsubmit = async ev => {
         ev.preventDefault();
-        const username = q('#auUser').value.trim().toLowerCase(), pw = q('#auPw').value, val = s => (q(s) ? q(s).value.trim() : ''), code = val('#auCode').toUpperCase();
+        const username = q('#auUser').value.trim().toLowerCase(), pw = q('#auPw').value, val = s => (q(s) ? q(s).value.trim() : '');
         const bad = (t, s) => { msg.textContent = t; if (s) q(s).focus(); };
-        if (mode === 'signup' && code && code.length !== 6) return bad('รหัสเชิญต้องมี 6 ตัว', '#auCode');
         if (mode === 'signup' && !val('#auName')) return bad('ใส่ชื่อเล่นก่อน', '#auName');
         if (!/^[a-z0-9_.]{3,24}$/.test(username)) return bad('ชื่อผู้ใช้ต้องเป็นตัวอังกฤษ ตัวเลข จุด หรือขีดล่าง 3–24 ตัว', '#auUser');
         if (mode === 'login' ? !pw : pw.length < 8) return bad(mode === 'login' ? 'ใส่รหัสผ่านก่อน' : 'รหัสผ่านต้องมีอย่างน้อย 8 ตัว', '#auPw');
         const go = q('#auGo'); go.disabled = true; go.textContent = 'กำลังเข้าใช้งาน'; msg.textContent = '';
         try {
-          const r = await call(mode, { username, key: await derive(username, pw), name: val('#auName'), code: mode === 'reset' ? val('#auReset') : code, device });
+          const r = await call(mode, { username, key: await derive(username, pw), name: val('#auName'), code: mode === 'reset' ? val('#auReset') : '', device });
           signedIn(r);
-          if (mode === 'signup' && code && !inviteCode) location.hash = '#join-' + code;
           onDone(r);
         } catch (e) {
           msg.textContent = (e && e.code !== 'unavailable' && e.message) || 'เชื่อมต่อ Google Sheet ไม่ได้';
