@@ -27,11 +27,12 @@
       res = await fetch(API(), {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify(Object.assign({ action }, payload || {}))
+        body: JSON.stringify(Object.assign({ action, token: store.get('tripTok') || '' }, payload || {}))
       });
     } catch (e) { throw { code: 'unavailable', message: 'เชื่อมต่อ Google Sheet ไม่ได้' }; }
     let j;
     try { j = await res.json(); } catch (e) { throw { code: 'unavailable', message: 'Apps Script ตอบกลับไม่ถูกต้อง ตรวจว่า deploy เป็น Web app ให้ Anyone ใช้ได้' }; }
+    if (j.error === 'not signed in') { store.del('tripTok'); store.del('tripAcct'); location.reload(); throw { code: 'unauthenticated', message: j.error }; }
     if (j.error) throw { code: j.error === 'not found' ? 'invalid_argument' : 'internal', message: j.error };
     return j.result;
   }
@@ -106,11 +107,13 @@
   const db = { doc: docRef, collection: p => query(p, [], 0) };
 
   /* ---------- who is using this device ---------- */
-  let uid = store.get('tripUid');
-  if (!uid) { uid = 'u_' + rid() + rid(); store.set('tripUid', uid); }
+  let device = store.get('tripUid');
+  if (!device) { device = 'u_' + rid() + rid(); store.set('tripUid', device); }
+  const acct = () => { try { return JSON.parse(store.get('tripAcct') || 'null'); } catch (e) { return null; } };
+  let uid = (store.get('tripTok') && acct() && acct().uid) || device;
   const user = {
     id: async () => uid,
-    me: async () => ({ id: uid, name: store.get('tripMyName') || '', avatarUrl: '', color: '#0E7A6B', email: null, isOwner: true, canEdit: true }),
+    me: async () => ({ id: uid, name: (acct() && acct().name) || store.get('tripMyName') || '', avatarUrl: '', color: '#0E7A6B', email: null, isOwner: true, canEdit: true }),
     isOwner: async () => true,
     canEdit: async () => true,
     can: async () => true,
@@ -185,11 +188,100 @@
   }
   window.TRIP_RESET_API = () => { store.del('tripApi'); location.reload(); };
 
+  /* ---------- accounts: username + password, kept in the Google Sheet ---------- */
+  // the password never leaves the device: it is stretched here (PBKDF2) and only the result is sent
+  async function derive(username, pw) {
+    const enc = new TextEncoder();
+    const k = await crypto.subtle.importKey('raw', enc.encode(pw), 'PBKDF2', false, ['deriveBits']);
+    const bits = await crypto.subtle.deriveBits({ name: 'PBKDF2', salt: enc.encode('tripitinerary:' + username), iterations: 120000, hash: 'SHA-256' }, k, 256);
+    return [...new Uint8Array(bits)].map(x => x.toString(16).padStart(2, '0')).join('');
+  }
+  function signedIn(r) {
+    store.set('tripTok', r.token);
+    store.set('tripAcct', JSON.stringify({ uid: r.uid, username: r.username, name: r.name }));
+  }
+  window.TRIP_ACCOUNT = () => (store.get('tripTok') && acct()) || null;
+  window.TRIP_LOGOUT = () => { store.del('tripTok'); store.del('tripAcct'); try { Object.keys(localStorage).filter(k => k.startsWith('tripCache:')).forEach(k => localStorage.removeItem(k)); } catch (e) {} location.hash = ''; location.reload(); };
+  window.TRIP_RENAME = async name => { const r = await call('rename', { name }); const a = acct(); store.set('tripAcct', JSON.stringify(Object.assign({}, a, { name: r.name }))); return r; };
+  window.TRIP_PASSWORD = async (oldPw, newPw) => { const a = acct(); const r = await call('password', { old: await derive(a.username, oldPw), key: await derive(a.username, newPw) }); signedIn(r); return true; };
+  window.TRIP_LOOKUP = code => call('lookup', { code });
+  window.TRIP_JOIN = (code, who, name) => call('join', { code, who, name });
+
+  const GATE_PIC = `<svg viewBox="0 0 400 220" preserveAspectRatio="xMidYMid slice" aria-hidden="true">
+    <rect width="400" height="220" fill="#D6E8F7"/><circle cx="312" cy="62" r="30" fill="#F2C14E"/>
+    <path d="M0 170 L90 92 L150 140 L220 70 L300 150 L350 118 L400 150 V220 H0Z" fill="#9FC3E3"/>
+    <path d="M0 190 L70 150 L140 182 L230 128 L320 186 L400 160 V220 H0Z" fill="#1F3B57"/>
+    <path d="M40 214 C120 196 180 210 250 196 S360 200 400 190" stroke="#FBF7EF" stroke-width="3" stroke-dasharray="2 9" stroke-linecap="round" fill="none"/>
+    <circle cx="40" cy="214" r="6" fill="#F2C14E"/></svg>`;
+
+  function gate(onDone) {
+    const v = document.getElementById('view'), tabs = document.getElementById('tabs');
+    if (tabs) tabs.hidden = true;
+    const top = document.getElementById('topInner');
+    if (top) top.innerHTML = '<h1>ทริปด้วยกัน</h1>';
+    const inviteCode = ((location.hash || '').match(/^#join-([A-Za-z0-9]{6})$/) || [])[1] || '';
+    let mode = inviteCode ? 'signup' : 'login', keepName = '';
+    const T = {
+      login: ['เข้าสู่ระบบ', 'เข้าสู่ระบบ'],
+      signup: ['สมัครบัญชี', 'สมัครและเข้าใช้งาน'],
+      reset: ['ตั้งรหัสผ่านใหม่', 'บันทึกรหัสผ่านใหม่']
+    };
+    const esc = x => String(x).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+    function draw() {
+      v.innerHTML = `<div class="gate"><div class="gate-pic">${GATE_PIC}</div><form class="gate-form" novalidate>
+        <h2>${T[mode][0]}</h2>
+        ${mode === 'reset' ? '<p class="hint">ขอรหัสรีเซ็ตจากเจ้าของแอพ แล้วใส่พร้อมรหัสผ่านใหม่</p>' : ''}
+        ${mode === 'signup' ? `<div class="field"><label for="auCode">รหัสเชิญจากเพื่อน 6 ตัว</label><input class="inp num" id="auCode" maxlength="6" autocapitalize="characters" style="text-transform:uppercase;letter-spacing:.15em" value="${esc(inviteCode)}"></div>
+          <div class="field"><label for="auName">ชื่อเล่น</label><input class="inp" id="auName" maxlength="40" autocomplete="nickname"></div>` : ''}
+        <div class="field"><label for="auUser">ชื่อผู้ใช้</label><input class="inp" id="auUser" autocomplete="username" autocapitalize="none" spellcheck="false" value="${esc(keepName)}">${mode === 'signup' ? '<span class="hint">ตัวอังกฤษหรือตัวเลข 3 ตัวขึ้นไป</span>' : ''}</div>
+        ${mode === 'reset' ? '<div class="field"><label for="auReset">รหัสรีเซ็ต</label><input class="inp num" id="auReset" autocomplete="one-time-code" autocapitalize="characters"></div>' : ''}
+        <div class="field"><label for="auPw">${mode === 'reset' ? 'รหัสผ่านใหม่' : 'รหัสผ่าน'}</label><div class="pw"><input class="inp" id="auPw" type="password" autocomplete="${mode === 'login' ? 'current' : 'new'}-password"><button type="button" class="btn" id="auEye" aria-pressed="false">ดู</button></div>${mode === 'login' ? '' : '<span class="hint">อย่างน้อย 8 ตัว</span>'}</div>
+        <div class="err" id="auMsg" role="alert"></div>
+        <button class="btn pri" id="auGo">${T[mode][1]}</button>
+        <div class="gate-alt">${mode === 'login' ? '<button type="button" data-m="signup">มีรหัสเชิญ สมัครบัญชีใหม่</button><button type="button" data-m="reset">ลืมรหัสผ่าน</button>' : '<button type="button" data-m="login">มีบัญชีแล้ว เข้าสู่ระบบ</button>'}</div>
+       </form></div>`;
+      const q = s => v.querySelector(s), msg = q('#auMsg');
+      v.querySelectorAll('[data-m]').forEach(b => b.onclick = () => { keepName = q('#auUser').value; mode = b.dataset.m; draw(); v.querySelector('input').focus(); });
+      q('#auEye').onclick = () => { const p = q('#auPw'), on = p.type === 'password'; p.type = on ? 'text' : 'password'; q('#auEye').textContent = on ? 'ซ่อน' : 'ดู'; q('#auEye').setAttribute('aria-pressed', on); };
+      q('form').onsubmit = async ev => {
+        ev.preventDefault();
+        const username = q('#auUser').value.trim().toLowerCase(), pw = q('#auPw').value, val = s => (q(s) ? q(s).value.trim() : ''), code = val('#auCode').toUpperCase();
+        const bad = (t, s) => { msg.textContent = t; if (s) q(s).focus(); };
+        if (mode === 'signup' && code && code.length !== 6) return bad('รหัสเชิญต้องมี 6 ตัว', '#auCode');
+        if (mode === 'signup' && !val('#auName')) return bad('ใส่ชื่อเล่นก่อน', '#auName');
+        if (!/^[a-z0-9_.]{3,24}$/.test(username)) return bad('ชื่อผู้ใช้ต้องเป็นตัวอังกฤษ ตัวเลข จุด หรือขีดล่าง 3–24 ตัว', '#auUser');
+        if (mode === 'login' ? !pw : pw.length < 8) return bad(mode === 'login' ? 'ใส่รหัสผ่านก่อน' : 'รหัสผ่านต้องมีอย่างน้อย 8 ตัว', '#auPw');
+        const go = q('#auGo'); go.disabled = true; go.textContent = 'กำลังเข้าใช้งาน'; msg.textContent = '';
+        try {
+          const r = await call(mode, { username, key: await derive(username, pw), name: val('#auName'), code: mode === 'reset' ? val('#auReset') : code, device });
+          signedIn(r);
+          if (mode === 'signup' && code && !inviteCode) location.hash = '#join-' + code;
+          onDone(r);
+        } catch (e) {
+          msg.textContent = (e && e.code !== 'unavailable' && e.message) || 'เชื่อมต่อ Google Sheet ไม่ได้';
+          go.disabled = false; go.textContent = T[mode][1];
+        }
+      };
+    }
+    draw();
+  }
+
   const caps = { db, user, assets, downloads };
   if (!API()) {
     window.claude = { use: () => new Promise(() => {}) };
     document.addEventListener('DOMContentLoaded', () => setupScreen(''));
-  } else {
+  } else if (window.TRIP_ACCOUNT()) {
     window.claude = { use: async name => caps[name] || null };
+  } else {
+    // ask the backend whether it has accounts; an older Apps Script keeps the old no-login mode
+    let release;
+    const ready = new Promise(r => { release = r; });
+    window.claude = { use: async name => { await ready; return caps[name] || null; } };
+    const check = fetch(API()).then(r => r.json()).catch(() => ({}));
+    document.addEventListener('DOMContentLoaded', async () => {
+      const info = await check;
+      if (!info.auth) { release(); return; }
+      gate(r => { uid = r.uid; release(); });
+    });
   }
 })();
