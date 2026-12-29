@@ -218,7 +218,8 @@
     const v = document.getElementById('view'), tabs = document.getElementById('tabs');
     if (tabs) tabs.hidden = true;
     const top = document.getElementById('topInner');
-    if (top) top.innerHTML = '<h1>ทริปด้วยกัน</h1>';
+    // same ไทย / EN switch as inside the app (its click handler lives in index.html)
+    if (top) top.innerHTML = '<h1>ทริปด้วยกัน</h1>' + (typeof langBtn === 'function' ? langBtn() : '');
     const inviteCode = ((location.hash || '').match(/^#join-([A-Za-z0-9]{6})$/) || [])[1] || '';
     // an invite link stays in the address; once signed in, the app opens the join step for it
     let mode = 'login', keepName = '';
